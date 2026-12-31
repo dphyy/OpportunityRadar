@@ -1,0 +1,59 @@
+name: Private weekly learning
+on:
+  schedule:
+    - cron: '15 7 * * 0'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Evaluation or rollback
+        type: choice
+        options: [dry-run, rollback-event, rollback-internship]
+        default: dry-run
+permissions:
+  contents: read
+concurrency:
+  group: opportunity-radar
+  cancel-in-progress: false
+jobs:
+  evaluate:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (vars.BOT_ENABLED == 'true' && vars.FEEDBACK_ENABLED == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Restore verified CPU model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: .model-cache
+          key: minilm-cpu-1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+      - name: Prepare optional CPU inference
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          python -m pip install --only-binary=:all: -r requirements-semantic.txt
+          python -m oppbot.embeddings install
+      - name: Evaluate private feedback
+        env:
+          ACTION: ${{ inputs.action || 'train' }}
+          SEMANTIC_MODE: ${{ vars.SEMANTIC_MODE || 'rules' }}
+          FEEDBACK_ENABLED: ${{ vars.FEEDBACK_ENABLED }}
+          MATCH_PROFILE: ${{ secrets.MATCH_PROFILE }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.action == 'dry-run' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          PROFILE_SOURCE: ${{ vars.PROFILE_SOURCE || 'environment' }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RANK_LABELS: ${{ vars.RANK_LABELS }}
+          FILTER_LABELS: ${{ vars.FILTER_LABELS }}
+          OPTIMISE_LABELS: ${{ vars.OPTIMISE_LABELS }}
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          set -o pipefail
+          python -u -m oppbot.train "$ACTION" | tee -a "$GITHUB_STEP_SUMMARY"

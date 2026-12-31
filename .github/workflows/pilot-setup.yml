@@ -1,0 +1,64 @@
+name: Private pilot setup
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Verify first. Install creates tables and opens /setup for one hour. Prepare creates tables only.
+        type: choice
+        options: [verify, install, check-database, check-bot, listen, prepare, inspect, rehearse]
+        default: verify
+permissions:
+  contents: read
+concurrency:
+  group: opportunity-radar
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - if: inputs.action != 'check-bot' && inputs.action != 'listen'
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+      - name: Verify only the new pilot bot
+        if: inputs.action == 'check-bot' || inputs.action == 'listen'
+        env:
+          PILOT_LISTEN: ${{ inputs.action == 'listen' }}
+          PILOT_BOT_USERNAME: ${{ secrets.PILOT_BOT_USERNAME }}
+          PILOT_TELEGRAM_BOT_TOKEN: ${{ secrets.PILOT_TELEGRAM_BOT_TOKEN }}
+          PILOT_CHAT_CODE: ${{ secrets.PILOT_CHAT_CODE }}
+        run: python -m scripts.pilot_telegram
+      - name: Check the new database and run the selected pilot step
+        if: inputs.action != 'check-bot' && inputs.action != 'listen'
+        env:
+          PILOT_ACTION: ${{ inputs.action == 'install' && 'prepare' || inputs.action }}
+          PILOT_PROJECT_REF: ${{ secrets.PILOT_PROJECT_REF }}
+          PILOT_POOLER_HOST: ${{ secrets.PILOT_POOLER_HOST }}
+          PILOT_BOT_USERNAME: ${{ secrets.PILOT_BOT_USERNAME }}
+          PILOT_DB_PASSWORD: ${{ secrets.PILOT_DB_PASSWORD }}
+          PILOT_TELEGRAM_BOT_TOKEN: ${{ inputs.action != 'check-database' && secrets.PILOT_TELEGRAM_BOT_TOKEN || '' }}
+          PILOT_CHAT_CODE: ${{ inputs.action != 'check-database' && secrets.PILOT_CHAT_CODE || '' }}
+          BOT_ENABLED: 'false'
+          DELIVERY_ENABLED: 'false'
+          FEEDBACK_ENABLED: 'false'
+        run: python -m scripts.pilot_setup
+      - name: Wait for the verified owner to send /setup in private chat
+        if: success() && inputs.action == 'install'
+        env:
+          PILOT_ONBOARDING: start
+          PILOT_BOT_USERNAME: ${{ secrets.PILOT_BOT_USERNAME }}
+          PILOT_PROJECT_REF: ${{ secrets.PILOT_PROJECT_REF }}
+          PILOT_POOLER_HOST: ${{ secrets.PILOT_POOLER_HOST }}
+          PILOT_DB_PASSWORD: ${{ secrets.PILOT_DB_PASSWORD }}
+          PILOT_TELEGRAM_BOT_TOKEN: ${{ secrets.PILOT_TELEGRAM_BOT_TOKEN }}
+          BOT_ENABLED: 'false'
+          DELIVERY_ENABLED: 'false'
+          FEEDBACK_ENABLED: 'false'
+        run: python -u -m scripts.telegram_onboarding

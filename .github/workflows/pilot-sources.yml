@@ -1,0 +1,50 @@
+name: Private publisher pilot
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: Check Singapore sources or compare fictional profiles
+        type: choice
+        options: [coverage, profiles]
+        default: coverage
+permissions:
+  contents: read
+concurrency:
+  group: private-publisher-pilot
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: tester
+          POSTGRES_DB: testdb
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tester -d testdb"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Install verified MiniLM for profile checks
+        if: inputs.sample == 'profiles'
+        run: |
+          python -m pip install --only-binary=:all: -r requirements-semantic.txt
+          python -m oppbot.embeddings install
+      - name: Check public indexes with no delivery
+        env:
+          PILOT_SAMPLE: ${{ inputs.sample }}
+          TEST_DATABASE_URL: postgresql://tester@127.0.0.1:5432/testdb
+        run: python -u -m scripts.pilot_sources

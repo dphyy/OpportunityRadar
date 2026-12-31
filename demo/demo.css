@@ -1,0 +1,25 @@
+aside {
+  background: var(--tint);
+  color: var(--blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0 15px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+aside span {
+  max-width: 440px;
+  flex: 1;
+}
+aside button {
+  padding: 0;
+}
+body:has(.pref-heading) #back {
+  display: none;
+}
+aside a {
+  color: inherit;
+  padding-block: 14px;
+  font-weight: 650;
+}

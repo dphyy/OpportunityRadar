@@ -1,0 +1,101 @@
+name: OpportunityRadar
+on:
+  schedule:
+    - cron: '0,30 * * * *'
+    - cron: '15 2 * * 0'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Operation
+        type: choice
+        options: [validate, setup, preview, pilot, daily, discover, report]
+        default: validate
+permissions:
+  contents: read
+concurrency:
+  group: opportunity-radar
+  cancel-in-progress: false
+jobs:
+  bot:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.BOT_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install the database profile reader
+        if: vars.PROFILE_SOURCE == 'database'
+        run: python -m pip install 'psycopg[binary]>=3.2,<4'
+      - name: Check local delivery window
+        id: calendar
+        env:
+          MODE: ${{ inputs.mode || (github.event.schedule == '15 2 * * 0' && 'discover') || 'daily' }}
+          SEMANTIC_MODE: ${{ vars.SEMANTIC_MODE || 'rules' }}
+          PROFILE_SOURCE: ${{ vars.PROFILE_SOURCE || 'environment' }}
+          DELIVERY_ENABLED: ${{ vars.DELIVERY_ENABLED || 'false' }}
+          MATCH_PROFILE: ${{ secrets.MATCH_PROFILE }}
+          DATABASE_URL: ${{ vars.PROFILE_SOURCE == 'database' && secrets.DATABASE_URL || '' }}
+        run: |
+          due=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$MODE" = daily ]; then
+            if [ "$DELIVERY_ENABLED" = true ]; then
+              due=$(python -m oppbot.profile --scheduled)
+            else
+              due=false
+            fi
+          fi
+          inference=false
+          if [ "$due" = true ] && [[ "$MODE" =~ ^(preview|pilot|daily)$ ]]; then
+            inference=$(python -m oppbot.profile --inference)
+          fi
+          echo "inference=$inference" >> "$GITHUB_OUTPUT"
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+      - run: python -m pip install -r requirements.txt
+        if: steps.calendar.outputs.due != 'false'
+      - name: Restore verified CPU model
+        if: steps.calendar.outputs.due != 'false' && steps.calendar.outputs.inference == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: .model-cache
+          key: minilm-cpu-1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+      - name: Prepare optional CPU inference
+        if: steps.calendar.outputs.due != 'false' && steps.calendar.outputs.inference == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          python -m pip install --only-binary=:all: -r requirements-semantic.txt
+          python -m oppbot.embeddings install
+      - name: Run collector
+        if: steps.calendar.outputs.due != 'false'
+        env:
+          MODE: ${{ inputs.mode || (github.event.schedule == '15 2 * * 0' && 'discover') || 'daily' }}
+          SEMANTIC_MODE: ${{ vars.SEMANTIC_MODE || 'rules' }}
+          MINI_APP_URL: ${{ vars.MINI_APP_URL }}
+          MINI_APP_SUMMARY: ${{ vars.MINI_APP_SUMMARY }}
+          FEEDBACK_ENABLED: ${{ vars.FEEDBACK_ENABLED }}
+          PROFILE_SOURCE: ${{ vars.PROFILE_SOURCE || 'environment' }}
+          DELIVERY_ENABLED: ${{ vars.DELIVERY_ENABLED || 'false' }}
+          MATCH_PROFILE: ${{ secrets.MATCH_PROFILE }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ (inputs.mode == 'daily' || inputs.mode == 'validate' || inputs.mode == 'setup' || github.event.schedule == '0,30 * * * *') && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "$MODE" = daily ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            python -u -m oppbot daily --scheduled
+          else
+            python -u -m oppbot "$MODE"
+          fi
+      - name: Save private coverage and preview
+        if: success() && github.event_name == 'workflow_dispatch' && github.event.repository.private == true && vars.PRIVATE_ARTIFACTS == 'true' && (inputs.mode == 'preview' || inputs.mode == 'pilot' || inputs.mode == 'report')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opportunities-${{ github.run_id }}-${{ github.run_attempt }}
+          path: run-output/
+          retention-days: 1
+          if-no-files-found: ignore

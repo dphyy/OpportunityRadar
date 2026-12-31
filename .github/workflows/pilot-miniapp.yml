@@ -1,0 +1,75 @@
+name: Test the private Telegram Mini App
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Check hosting, inspect saved activity by card number, or wait for /app and open a one-hour test
+        type: choice
+        options: [check, history, start]
+        default: check
+permissions:
+  contents: read
+concurrency:
+  group: ${{ inputs.action == 'history' && 'private-readback' || 'opportunity-radar' }}
+  cancel-in-progress: false
+jobs:
+  trial:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: inputs.action != 'history'
+        with:
+          deno-version: v2.x
+      - run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+      - name: Test the Mini App and verify the temporary HTTPS client
+        if: inputs.action != 'history'
+        run: |
+          deno test --no-lock tests/pilot_miniapp_server_test.ts
+          cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 60 -o cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  cloudflared" | sha256sum -c -
+          chmod 700 cloudflared
+      - name: Verify Supabase, the saved profile and the Mini App feed
+        env:
+          PILOT_APP_ACTION: ${{ inputs.action }}
+          PILOT_BOT_USERNAME: ${{ secrets.PILOT_BOT_USERNAME }}
+          PILOT_PROJECT_REF: ${{ secrets.PILOT_PROJECT_REF }}
+          PILOT_POOLER_HOST: ${{ secrets.PILOT_POOLER_HOST }}
+          PILOT_TELEGRAM_BOT_TOKEN: ${{ secrets.PILOT_TELEGRAM_BOT_TOKEN }}
+          PILOT_DB_PASSWORD: ${{ secrets.PILOT_DB_PASSWORD }}
+          BOT_ENABLED: 'false'
+          DELIVERY_ENABLED: 'false'
+          FEEDBACK_ENABLED: 'false'
+        run: |
+          if [[ "$PILOT_APP_ACTION" == "history" ]]; then
+            exec python -m scripts.pilot_history
+          fi
+          if [[ "$PILOT_APP_ACTION" == "check" ]]; then
+            python -u -m scripts.pilot_miniapp
+            exit
+          fi
+          umask 077
+          python -u -m scripts.pilot_miniapp > "$RUNNER_TEMP/app-session.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/app-session.pid"
+          bash scripts/pilot_stage.sh ready
+      - name: Wait for /app in the verified private chat and confirm the launch button
+        if: inputs.action == 'start'
+        run: bash scripts/pilot_stage.sh button
+      - name: Wait for the owner to open the Mini App and load the feed
+        if: inputs.action == 'start'
+        run: bash scripts/pilot_stage.sh feed
+      - name: Keep the private trial open until the session ends
+        if: inputs.action == 'start'
+        run: bash scripts/pilot_stage.sh finished
+      - name: Stop the temporary host on early exit
+        if: always() && inputs.action == 'start'
+        run: bash scripts/pilot_stage.sh stop

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
+    >
+    <meta name="color-scheme" content="light dark">
+    <meta name="referrer" content="no-referrer">
+    <title>OpportunityRadar</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+  </head>
+  <body>
+    <main id="app" aria-busy="true"><div class="empty">Opening your opportunities…</div></main>
+    <nav aria-label="Main" id="nav"></nav>
+    <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

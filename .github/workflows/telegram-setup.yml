@@ -1,0 +1,66 @@
+name: Set up through Telegram
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Check first setup, start /setup, edit with /settings or reset a paused, unused pilot
+        type: choice
+        options: [check, start, edit, reset-profile]
+        default: check
+      reset_confirmation:
+        description: Only for reset-profile. Type RESET PROFILE to erase saved answers and keep the owner.
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: opportunity-radar
+  cancel-in-progress: false
+jobs:
+  onboarding:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      BOT_ENABLED: 'false'
+      DELIVERY_ENABLED: 'false'
+      FEEDBACK_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+      - name: Clear one unused pilot profile and verify the same owner can restart
+        if: inputs.action == 'reset-profile'
+        env:
+          PILOT_ONBOARDING: ${{ inputs.action }}
+          PILOT_RESET_CONFIRMATION: ${{ inputs.reset_confirmation }}
+          PILOT_BOT_USERNAME: ${{ secrets.PILOT_BOT_USERNAME }}
+          PILOT_PROJECT_REF: ${{ secrets.PILOT_PROJECT_REF }}
+          PILOT_POOLER_HOST: ${{ secrets.PILOT_POOLER_HOST }}
+          PILOT_TELEGRAM_BOT_TOKEN: ${{ secrets.PILOT_TELEGRAM_BOT_TOKEN }}
+          PILOT_DB_PASSWORD: ${{ secrets.PILOT_DB_PASSWORD }}
+        run: python -m scripts.pilot_reset
+      - name: Verify the bot and prepared database without sending or saving
+        if: inputs.action == 'check'
+        env:
+          PILOT_BOT_USERNAME: ${{ secrets.PILOT_BOT_USERNAME }}
+          PILOT_PROJECT_REF: ${{ secrets.PILOT_PROJECT_REF }}
+          PILOT_POOLER_HOST: ${{ secrets.PILOT_POOLER_HOST }}
+          PILOT_TELEGRAM_BOT_TOKEN: ${{ secrets.PILOT_TELEGRAM_BOT_TOKEN }}
+          PILOT_DB_PASSWORD: ${{ secrets.PILOT_DB_PASSWORD }}
+        run: python -m scripts.telegram_onboarding
+      - name: Verify and listen for the owner's /setup or /settings command
+        if: inputs.action == 'start' || inputs.action == 'edit'
+        env:
+          PILOT_ONBOARDING: ${{ inputs.action }}
+          PILOT_BOT_USERNAME: ${{ secrets.PILOT_BOT_USERNAME }}
+          PILOT_PROJECT_REF: ${{ secrets.PILOT_PROJECT_REF }}
+          PILOT_POOLER_HOST: ${{ secrets.PILOT_POOLER_HOST }}
+          PILOT_TELEGRAM_BOT_TOKEN: ${{ secrets.PILOT_TELEGRAM_BOT_TOKEN }}
+          PILOT_DB_PASSWORD: ${{ secrets.PILOT_DB_PASSWORD }}
+        run: python -u -m scripts.telegram_onboarding

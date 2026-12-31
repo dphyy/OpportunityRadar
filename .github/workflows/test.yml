@@ -1,0 +1,67 @@
+name: Test OpportunityRadar
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: tester
+          POSTGRES_DB: testdb
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tester -d testdb"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m scripts.check_secrets --history
+      - run: ruff check --select F oppbot tests scripts
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: node tests/feedback.mjs
+      - run: node tests/miniapp.mjs
+      - run: node miniapp/build.mjs
+      - run: npm install --ignore-scripts --no-save --no-package-lock playwright-core@1.58.2
+      - run: CHROME_BIN="$(command -v google-chrome)" node tests/browser.mjs
+      - run: CHROME_BIN="$(command -v google-chrome)" node tests/demo.mjs
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - run: deno test --no-lock tests/pilot_miniapp_server_test.ts
+      - name: Test with the documented, paused example profile
+        run: |
+          . ./.env.example
+          python -m oppbot validate
+          DENO_BIN="$(command -v deno)" python -m unittest discover -v
+      - name: Check a first installation with delivery disabled
+        env:
+          DATABASE_URL: postgresql://tester@127.0.0.1:5432/testdb
+          PROFILE_SOURCE: database
+          TELEGRAM_CHAT_ID: '5'
+          DELIVERY_ENABLED: 'false'
+        run: |
+          python -m oppbot validate
+          python -m oppbot setup
+          python -m oppbot setup
+          python -m oppbot daily
+          export PROFILE_SOURCE=environment
+          export MATCH_PROFILE='{"version":2,"frequency":"off"}'
+          python -m oppbot report
