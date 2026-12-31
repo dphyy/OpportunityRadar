@@ -1,6 +1,6 @@
 -r requirements.txt
-pypdf>=5,<7
-ruff>=0.12,<1
-numpy==2.3.5
-PyYAML>=6,<7
+pypdf>=7.4.2,<8
+ruff>=0.17.8,<1
+numpy==2.5.5
+PyYAML>=6.0.5,<7
 pyrage==1.4.0
